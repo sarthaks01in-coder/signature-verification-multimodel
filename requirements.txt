@@ -1,0 +1,11 @@
+numpy
+Pillow
+pillow-heif
+opencv-python
+tqdm
+scikit-learn
+xgboost
+pandas
+matplotlib
+seaborn
+tabulate
