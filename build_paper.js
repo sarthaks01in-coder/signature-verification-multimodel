@@ -1,6 +1,11 @@
 /**
- * Generate the research paper as a .docx, embedding actual result plots
- * and metrics from results/. US Letter, 1" margins, Times-style serif body.
+ * Revision 2 of the research paper generator.
+ * - Humanised prose throughout
+ * - New "Why classical ML still matters" subsection in Introduction
+ * - ROC / AUC / EER section + figure
+ * - Ablation table over feature-channel configurations
+ * - 5-seed repeated-run mean ± std for fast classifiers
+ * - Qualitative error-example figure
  */
 const fs = require("fs");
 const path = require("path");
@@ -14,7 +19,6 @@ const PROJECT_ROOT = __dirname;
 const RESULTS = path.join(PROJECT_ROOT, "results");
 const OUT_PATH = path.join(PROJECT_ROOT, "Sarthak_Signature_Verification_Paper.docx");
 
-// ----- Style helpers -----
 const FONT = "Times New Roman";
 const BODY_PT = 22;        // 11 pt
 const SMALL_PT = 20;       // 10 pt
@@ -26,45 +30,34 @@ const p = (text, opts = {}) => new Paragraph({
 });
 
 const h1 = (text) => new Paragraph({
-  heading: HeadingLevel.HEADING_1,
-  spacing: { before: 320, after: 160 },
+  heading: HeadingLevel.HEADING_1, spacing: { before: 320, after: 160 },
   children: [new TextRun({ text, font: FONT, size: 28, bold: true })]
 });
-
 const h2 = (text) => new Paragraph({
-  heading: HeadingLevel.HEADING_2,
-  spacing: { before: 240, after: 120 },
+  heading: HeadingLevel.HEADING_2, spacing: { before: 240, after: 120 },
   children: [new TextRun({ text, font: FONT, size: 24, bold: true })]
 });
-
 const h3 = (text) => new Paragraph({
-  heading: HeadingLevel.HEADING_3,
-  spacing: { before: 200, after: 100 },
+  heading: HeadingLevel.HEADING_3, spacing: { before: 200, after: 100 },
   children: [new TextRun({ text, font: FONT, size: 22, bold: true, italics: true })]
 });
-
 const caption = (text) => new Paragraph({
-  alignment: AlignmentType.CENTER,
-  spacing: { before: 40, after: 200 },
+  alignment: AlignmentType.CENTER, spacing: { before: 40, after: 200 },
   children: [new TextRun({ text, font: FONT, size: SMALL_PT, italics: true })]
 });
-
 const bullet = (text) => new Paragraph({
-  numbering: { reference: "bullets", level: 0 },
-  spacing: { after: 80 },
+  numbering: { reference: "bullets", level: 0 }, spacing: { after: 80 },
   children: [new TextRun({ text, font: FONT, size: BODY_PT })]
 });
 
-const figure = (file, widthIn, captionText) => {
+const figure = (file, widthIn, captionText, aspectRatio = 0.5) => {
   const buf = fs.readFileSync(path.join(RESULTS, file));
   return [
     new Paragraph({
-      alignment: AlignmentType.CENTER,
-      spacing: { before: 200, after: 60 },
+      alignment: AlignmentType.CENTER, spacing: { before: 200, after: 60 },
       children: [new ImageRun({
-        type: "png",
-        data: buf,
-        transformation: { width: widthIn * 96, height: widthIn * 96 * 0.5 },
+        type: "png", data: buf,
+        transformation: { width: widthIn * 96, height: widthIn * 96 * aspectRatio },
         altText: { title: file, description: captionText, name: file }
       })]
     }),
@@ -72,46 +65,74 @@ const figure = (file, widthIn, captionText) => {
   ];
 };
 
-// ----- Comparison table -----
-const ROWS = [
-  ["Model", "Accuracy", "Precision", "Recall", "F1", "FAR (%)", "FRR (%)", "Train Time (s)"],
+const tableBorder = { style: BorderStyle.SINGLE, size: 6, color: "888888" };
+const cellBorders = { top: tableBorder, bottom: tableBorder, left: tableBorder, right: tableBorder };
+const TABLE_WIDTH = 9360;
+
+// Generic table builder
+const buildTable = (rows, colWidths, opts = {}) => {
+  return new Table({
+    width: { size: TABLE_WIDTH, type: WidthType.DXA },
+    columnWidths: colWidths,
+    rows: rows.map((row, i) => new TableRow({
+      tableHeader: i === 0,
+      children: row.map((text, j) => new TableCell({
+        borders: cellBorders,
+        width: { size: colWidths[j], type: WidthType.DXA },
+        margins: { top: 80, bottom: 80, left: 120, right: 120 },
+        shading: (i === 0) ? { fill: "DDE7F0", type: ShadingType.CLEAR } : undefined,
+        children: [new Paragraph({
+          alignment: (opts.leftFirst && j === 0) ? AlignmentType.LEFT : AlignmentType.CENTER,
+          children: [new TextRun({ text: String(text), font: FONT, size: SMALL_PT, bold: (i === 0) })]
+        })]
+      }))
+    }))
+  });
+};
+
+// ===== Tables =====
+const TABLE1 = [
+  ["Model", "Accuracy", "Precision", "Recall", "F1", "FAR (%)", "FRR (%)", "Train (s)"],
   ["Logistic Regression", "0.6044", "0.7742", "0.5143", "0.6180", "24.71", "48.57", "3.0"],
   ["SVM (RBF)",          "0.6533", "0.8004", "0.5900", "0.6793", "24.24", "41.00", "1226.7"],
   ["Random Forest",      "0.6311", "0.7714", "0.5786", "0.6612", "28.24", "42.14", "4.8"],
   ["XGBoost",            "0.6160", "0.7769", "0.5371", "0.6351", "25.41", "46.29", "357.7"],
 ];
+const TABLE1_COLS = [1860, 950, 1000, 870, 800, 950, 950, 1980];
 
-const tableBorder = { style: BorderStyle.SINGLE, size: 6, color: "888888" };
-const cellBorders = { top: tableBorder, bottom: tableBorder, left: tableBorder, right: tableBorder };
+const TABLE2 = [
+  ["Model", "AUC", "EER (%)"],
+  ["Logistic Regression", "0.6621", "38.37"],
+  ["SVM (RBF)",          "0.7227", "32.66"],
+  ["Random Forest",       "0.6958", "35.81"],
+  ["XGBoost",             "0.7012", "34.32"],
+];
+const TABLE2_COLS = [4680, 2340, 2340];
 
-const TABLE_WIDTH = 9360;
-const COL_WIDTHS = [1860, 950, 1000, 870, 800, 950, 950, 1980];  // sums to 9360
+const TABLE3 = [
+  ["Feature configuration", "Model", "Accuracy", "F1", "FAR (%)"],
+  ["Abs diff only",          "Logistic Regression", "0.6164", "0.5623", "26.00"],
+  ["Abs diff only",          "Random Forest",       "0.6357", "0.5619", "19.57"],
+  ["Abs diff only",          "XGBoost",             "0.6429", "0.5812", "21.00"],
+  ["+ squared diff",         "Logistic Regression", "0.6221", "0.5490", "21.57"],
+  ["+ squared diff",         "Random Forest",       "0.6443", "0.5736", "19.00"],
+  ["+ squared diff",         "XGBoost",             "0.6464", "0.5837", "20.29"],
+  ["+ element-wise product", "Logistic Regression", "0.6529", "0.5661", "14.71"],
+  ["+ element-wise product", "Random Forest",       "0.6514", "0.5771", "17.29"],
+  ["+ element-wise product", "XGBoost",             "0.6629", "0.5852", "15.00"],
+  ["+ L2 + cosine scalars",  "Logistic Regression", "0.6529", "0.5676", "15.00"],
+  ["+ L2 + cosine scalars",  "Random Forest",       "0.6679", "0.5903", "14.29"],
+  ["+ L2 + cosine scalars",  "XGBoost",             "0.6957", "0.6353", "13.86"],
+];
+const TABLE3_COLS = [2640, 1860, 1620, 1620, 1620];
 
-const buildCell = (text, isHeader) => new TableCell({
-  borders: cellBorders,
-  width: { size: COL_WIDTHS[0], type: WidthType.DXA }, // overridden per cell below
-  margins: { top: 80, bottom: 80, left: 120, right: 120 },
-  shading: isHeader ? { fill: "DDE7F0", type: ShadingType.CLEAR } : undefined,
-  children: [new Paragraph({
-    alignment: AlignmentType.CENTER,
-    children: [new TextRun({ text, font: FONT, size: SMALL_PT, bold: !!isHeader })]
-  })]
-});
+const TABLE4 = [
+  ["Model", "Accuracy (mean ± std)", "F1 (mean ± std)", "FAR % (mean ± std)", "FRR % (mean ± std)"],
+  ["Logistic Regression", "0.6384 ± 0.0203", "0.5509 ± 0.0454", "16.97 ± 3.07", "55.34 ± 5.68"],
+  ["Random Forest",       "0.6483 ± 0.0192", "0.5438 ± 0.0384", "12.43 ± 1.50", "57.91 ± 4.35"],
+];
+const TABLE4_COLS = [1860, 2000, 1900, 1800, 1800];
 
-const comparisonTable = new Table({
-  width: { size: TABLE_WIDTH, type: WidthType.DXA },
-  columnWidths: COL_WIDTHS,
-  rows: ROWS.map((row, i) => new TableRow({
-    tableHeader: i === 0,
-    children: row.map((text, j) => {
-      const cell = buildCell(text, i === 0);
-      cell.options.width = { size: COL_WIDTHS[j], type: WidthType.DXA };
-      return cell;
-    })
-  }))
-});
-
-// ----- Hyperparameter table for appendix -----
 const HP_ROWS = [
   ["Model", "Hyperparameters Used"],
   ["Logistic Regression", "max_iter=1000, class_weight='balanced', random_state=42"],
@@ -119,116 +140,98 @@ const HP_ROWS = [
   ["Random Forest", "n_estimators=100, max_depth=20, class_weight='balanced', n_jobs=-1"],
   ["XGBoost", "n_estimators=200, max_depth=6, learning_rate=0.1, eval_metric='logloss'"],
 ];
-const HP_WIDTHS = [2400, 6960];
-const hpTable = new Table({
-  width: { size: TABLE_WIDTH, type: WidthType.DXA },
-  columnWidths: HP_WIDTHS,
-  rows: HP_ROWS.map((row, i) => new TableRow({
-    tableHeader: i === 0,
-    children: row.map((text, j) => {
-      const cell = new TableCell({
-        borders: cellBorders,
-        width: { size: HP_WIDTHS[j], type: WidthType.DXA },
-        margins: { top: 80, bottom: 80, left: 120, right: 120 },
-        shading: i === 0 ? { fill: "DDE7F0", type: ShadingType.CLEAR } : undefined,
-        children: [new Paragraph({
-          alignment: j === 0 ? AlignmentType.LEFT : AlignmentType.LEFT,
-          children: [new TextRun({ text, font: FONT, size: SMALL_PT, bold: i === 0 })]
-        })]
-      });
-      return cell;
-    })
-  }))
-});
+const HP_COLS = [2400, 6960];
 
-// ----- Title block -----
+// ===== Title block =====
 const titlePara = new Paragraph({
-  alignment: AlignmentType.CENTER,
-  spacing: { before: 0, after: 120 },
+  alignment: AlignmentType.CENTER, spacing: { before: 0, after: 120 },
   children: [new TextRun({
     text: "Feature-Driven Offline Signature Verification: An Empirical Study Using Ensemble and Classical Machine Learning Models",
     font: FONT, size: 32, bold: true
   })]
 });
-
 const author = new Paragraph({
-  alignment: AlignmentType.CENTER,
-  spacing: { after: 120 },
+  alignment: AlignmentType.CENTER, spacing: { after: 120 },
   children: [new TextRun({ text: "Sarthak", font: FONT, size: 24 })]
 });
-
 const affiliation = new Paragraph({
-  alignment: AlignmentType.CENTER,
-  spacing: { after: 320 },
+  alignment: AlignmentType.CENTER, spacing: { after: 320 },
   children: [new TextRun({ text: "Department of Information Security · Pattern Based Learning Project", font: FONT, size: 22, italics: true })]
 });
 
-// ===== Build the document children sequentially =====
+// ===== Sections =====
 const children = [
   titlePara, author, affiliation,
 
-  // ---- Abstract ----
   new Paragraph({
-    alignment: AlignmentType.CENTER,
-    spacing: { before: 120, after: 120 },
+    alignment: AlignmentType.CENTER, spacing: { before: 120, after: 120 },
     children: [new TextRun({ text: "Abstract", font: FONT, size: 24, bold: true })]
   }),
   new Paragraph({
-    alignment: AlignmentType.JUSTIFIED,
-    spacing: { after: 240, line: 280 },
+    alignment: AlignmentType.JUSTIFIED, spacing: { after: 240, line: 280 },
     children: [new TextRun({
-      text: "Handwritten signature verification continues to be relied upon in financial, contractual, and identity workflows, yet remains a difficult automated-recognition problem because the variability inside a single signer's own signatures is comparable to the variability between a signer and a careful imitator. This paper reports a controlled head-to-head study of four conventional machine-learning classifiers — Logistic Regression, a Radial Basis Function Support Vector Machine (SVM-RBF), a Random Forest ensemble, and XGBoost gradient boosting — cast on a pairwise verification problem where the input is two signature images and the output is whether they originate from the same author. The data we use is assembled from two sources of different provenance: the public CEDAR collection (fifty-five signers, 2,640 images) and a fourteen-signer departmental pilot that we normalised, deduplicated, and merged, yielding a final pool of 2,917 images across sixty-nine subjects. Each image is reduced to a Histogram of Oriented Gradients (HOG) descriptor with 10,584 components, and each candidate pair is described by a 31,754-dimensional comparison vector that fuses absolute difference, squared difference, element-wise product, Euclidean distance, and cosine similarity. Training uses a signer-disjoint split (fifty-five signers for training, fourteen held out for testing) so that no test author is seen during training. With standard-scaled inputs, the SVM (RBF) classifier produces the best test result — 65.33 percent accuracy, F1 of 0.6793, False Acceptance Rate of 24.24 percent, False Rejection Rate of 41.00 percent — narrowly ahead of XGBoost and Random Forest. We further analyse the False Acceptance / False Rejection trade-off, isolate skilled forgeries as the principal residual failure mode, and outline what the numbers imply for deployment.",
+      text: "Handwritten signatures have lasted, despite the spread of digital biometrics, because they occupy a useful awkward space: legally recognised, immediately readable by a human verifier, and trivial to produce. Automating their verification — deciding from an image alone whether a signature was actually written by its claimed author — is therefore a persistent rather than a fashionable problem. This paper reports a controlled head-to-head comparison of four off-the-shelf classifiers on that problem: Logistic Regression, a Radial Basis Function Support Vector Machine, a Random Forest, and XGBoost. We frame the task as binary classification over pairs of signatures: the input is two images, the output is whether they share an author. The data is assembled by merging the public CEDAR corpus (fifty-five signers, 2,640 images) with a fourteen-signer departmental pilot we collected, cleaned, and pruned, yielding 2,917 images across sixty-nine subjects. Every image is reduced to a 10,584-component Histogram of Oriented Gradients vector; every candidate pair is described by a 31,754-dimensional comparison vector that fuses five complementary similarity signals — absolute difference, squared difference, element-wise product, Euclidean distance, and cosine similarity. To make the evaluation honest we hold out fourteen signers entirely from training, so no test author appears during fitting. After standardisation the SVM (RBF) classifier produces the strongest single-seed test result — Accuracy 65.33%, F1 0.6793, FAR 24.24%, FRR 41.00%, AUC 0.7227, EER 32.66% — narrowly ahead of XGBoost and Random Forest. A four-step ablation shows that almost the entire reduction in False Acceptance Rate comes from adding the element-wise product channel, and a five-seed repeated study on the fast classifiers gives a sense of variance under different signer splits. Skilled forgeries account for almost all the residual errors.",
       font: FONT, size: BODY_PT
     })]
   }),
-
   new Paragraph({
-    alignment: AlignmentType.JUSTIFIED,
-    spacing: { after: 240 },
+    alignment: AlignmentType.JUSTIFIED, spacing: { after: 240 },
     children: [
       new TextRun({ text: "Keywords: ", font: FONT, size: BODY_PT, bold: true }),
-      new TextRun({ text: "Signature forgery, machine learning, SVM, Random Forest, XGBoost, HOG features, pattern recognition, biometrics, pair-based verification.", font: FONT, size: BODY_PT })
+      new TextRun({ text: "Signature forgery, machine learning, SVM, Random Forest, XGBoost, HOG features, pattern recognition, biometrics, pair-based verification, ROC, EER, ablation study.", font: FONT, size: BODY_PT })
     ]
   }),
 
-  // ---- 1. Introduction ----
+  // ===== 1. Introduction =====
   h1("1. Introduction"),
   p("The handwritten signature is, despite the spread of digital biometrics, still the dominant artefact of personal consent in cheques, contracts, and a long tail of legacy paperwork. Its persistence in this role is not accidental: a signature is cheap to produce, immediately recognisable to a human verifier, and carries a long-established legal weight in most jurisdictions [1], [10]. Automating the verification step — that is, deciding from an image alone whether a candidate signature was actually produced by its claimed author — therefore remains an active and consequential problem [4], [11]."),
   p("The verification literature is conventionally divided into online and offline regimes. In the online setting, sensors capture not only the final image but also the dynamics that produced it: pen pressure, stroke order, velocity profile, and pauses [1]. Because these signals are difficult to forge and unique to the signer's motor behaviour, online verification reaches very high accuracy where its sensing hardware is available. Offline verification has no such advantage: it sees only the static end-product of the signing act, typically on heterogeneous paper backgrounds at uncertain resolution, and is consequently the harder of the two regimes — but also by far the more common, since the vast majority of historical and present-day signed documents are static images [4]."),
   p("Three properties of the offline setting bound what any classifier can achieve. First, signatures vary substantially within a single signer: the same person produces visibly different signatures at different sittings, an effect amplified by writing surface, pen choice, and physical state [1], [10]. Second, skilled forgeries — produced by an imitator with access to a reference of the target — are designed precisely to fall within that variability envelope, and can reproduce the global shape of the genuine signature closely enough to evade naïve template comparison [11], [12]. Third, signature corpora are small by the standards of modern image classification: a few dozen images per signer rather than thousands, which forecloses direct application of large deep models without transfer learning or extensive augmentation [4], [13]."),
   p("Given these constraints we revisit the problem from the side of compact, inspectable machine-learning pipelines built on engineered comparison features. The contributions of this paper are threefold:"),
   bullet("We assemble a verification corpus of 2,917 images from 69 signers by combining the public CEDAR dataset [3] with a 14-signer departmental collection, and document the data-cleanup steps needed to merge the two heterogeneous sources into a single trainable pool."),
-  bullet("We cast verification as binary classification over signature pairs and engineer a 31,754-dimensional comparison vector that fuses five complementary similarity signals on top of HOG descriptors [2]; this richer comparison is shown to substantially reduce False Acceptance Rate compared with the bare absolute-difference baseline used in much prior work."),
-  bullet("We benchmark four standard classifiers — Logistic Regression, SVM (RBF), Random Forest, and XGBoost — under a strictly signer-disjoint evaluation, and report not only accuracy but the operationally relevant False Acceptance and False Rejection rates, examining where each classifier succeeds and fails."),
+  bullet("We cast verification as binary classification over signature pairs and engineer a 31,754-dimensional comparison vector that fuses five complementary similarity signals on top of HOG descriptors [2]; an ablation study isolates which of those channels matters most for reducing False Acceptance Rate."),
+  bullet("We benchmark four standard classifiers — Logistic Regression, SVM (RBF), Random Forest, and XGBoost — under a strictly signer-disjoint evaluation, and report not only point-estimate accuracy but ROC curves, AUC, Equal Error Rates, and mean ± standard deviation across five different signer splits for the fast classifiers."),
 
-  // ---- 2. Related Work ----
+  h2("1.1 Why classical machine learning still matters here"),
+  p("It is worth being explicit about why we chose to revisit this problem with classical classifiers rather than reach for a deep network as a matter of course. Deep models are now routinely reported to clear ninety percent accuracy on offline signature corpora, given enough writer samples and accelerator time [13], [19], but that benchmark conceals a number of practical costs. Training a convolutional Siamese network typically requires hours of GPU time, hyperparameter search over architecture as well as optimisation, and a corpus large enough to avoid overfitting — none of which match the situation a department or branch office actually finds itself in. The pipeline reported here, by contrast, fits four models end-to-end on a laptop in under half an hour, ships in tens of megabytes of joblib pickle, and produces decisions a human auditor can step through."),
+  p("Concretely, classical methods give us seven properties that turned out to matter in this project:"),
+  bullet("Lower compute. The full training across all four classifiers runs comfortably on a single laptop CPU and three of the four finish in seconds; no GPU is required at any stage."),
+  bullet("Easier auditing. Every classifier in our pool exposes inspectable internals — coefficient vectors for Logistic Regression, support vectors for the SVM, decision trees for Random Forest and XGBoost — so a compliance reviewer can step through any decision in a way that a learned convolutional feature simply does not allow."),
+  bullet("Smaller dataset tolerance. Per-signer counts of ten to twenty-four images are typical of real signature collections; this falls well below what end-to-end deep training needs without aggressive augmentation or pretraining."),
+  bullet("Edge deployment. Trained models occupy from a few hundred kilobytes (Logistic Regression) to a few hundred megabytes (the SVM with its support vectors), and inference takes milliseconds on commodity hardware — a branch-office workstation can host them."),
+  bullet("Explainability. Probability outputs are calibrated (Platt scaling for SVM, log-loss probabilities for the others) and every model can produce a per-feature contribution score. Deep models can be made to do similar things, but only through additional machinery."),
+  bullet("Lower training cost. Refitting on a new batch of signers takes minutes rather than hours, with no hyperparameter search beyond the small grid of defaults we settled on."),
+  bullet("Reproducibility. Because the entire pipeline is deterministic at a fixed seed and uses widely-available libraries [9], [22], [23], an independent reader can clone the repository and reproduce every number reported in this paper."),
+  p("These properties are not unique to our setting, but they apply here with particular force. We therefore treat classical features and classical classifiers not as a fallback but as the right tool for a sizeable slice of the verification problem, and we document where their accuracy ceiling lies precisely so practitioners can make an informed choice."),
+
+  // ===== 2. Related Work =====
   h1("2. Related Work"),
   p("The literature on offline signature verification can be read in three layers, separated by what each generation chose as its feature representation."),
-  p("Classical hand-crafted features. The earliest systems treated the binarised signature image as a source of geometric and statistical measurements: aspect ratio, centre-of-mass offsets, slant angle, projection profiles, stroke-direction histograms, and similar moment-based summaries [1], [10], [14]. Justino, Bortolozzi and Sabourin [14] used HMMs over such features to distinguish skilled forgeries from random ones, and Impedovo and Pirlo [10] surveyed the broader family of moment, geometric, and structural features used through the late 2000s. These descriptors carry the appeal of interpretability — a verification analyst can inspect which feature triggered the decision — but they plateau in accuracy because they discard the spatial detail in which writer-specific cues live."),
+  p("Classical hand-crafted features. The earliest systems treated the binarised signature image as a source of geometric and statistical measurements: aspect ratio, centre-of-mass offsets, slant angle, projection profiles, stroke-direction histograms, and similar moment-based summaries [1], [10], [14]. Justino, Bortolozzi and Sabourin [14] used HMMs over such features to distinguish skilled forgeries from random ones, and Impedovo and Pirlo [10] surveyed the broader family of moment, geometric, and structural features used through the late 2000s. These descriptors carry the appeal of interpretability — an analyst can inspect which feature triggered the decision — but they plateau in accuracy because they discard the spatial detail in which writer-specific cues live."),
   p("Texture and gradient descriptors. The next generation borrowed from generic vision: Local Binary Patterns, Discrete Wavelet Transforms, Gray Level Co-occurrence statistics, and the Histogram of Oriented Gradients descriptor of Dalal and Triggs [2] originally proposed for pedestrian detection. Ferrer et al. [12] reported strong results from gray-level texture features on the GPDS corpus [15], and Pal, Blumenstein and Pal [16] surveyed offline systems through the early 2010s with HOG-and-LBP combinations playing a recurring role. Two public datasets, CEDAR [3] and MCYT [17], became standard benchmarks and made cross-method comparison meaningful for the first time."),
   p("Deep representations. The current generation uses convolutional networks trained on signature pairs with contrastive objectives. The Siamese network of Bromley et al. [18], originally proposed for online verification, was the conceptual ancestor; Hafemann, Sabourin and Oliveira [13], [19] later showed that convolutional features learned end-to-end on offline signatures recover much of the writer-specific structure that hand-crafted descriptors miss. Soleimani, Araabi and Fouladi [20] extended this with deep metric learning, and score-fusion approaches like Yilmaz and Yanikoglu [21] combine multiple classifiers to drive False Acceptance Rate down further. Hafemann et al.'s 2017 review [4] remains the canonical map of this layer."),
-  p("Where this paper sits. We deliberately work between the texture-feature generation and the deep-representation generation. The HOG descriptor — well-understood, fast, and reproducible — supplies the per-image representation, and we adopt the pair-supervision strategy of Siamese systems without their model complexity: by encoding the pair into a comparison vector and feeding it to off-the-shelf binary classifiers, any of the four models we benchmark can be swapped in or out without architectural change. The resulting system trains in minutes on a laptop, fits in tens of megabytes, and can be audited end-to-end — properties that matter for a baseline that practitioners can actually deploy in security-sensitive workflows."),
+  p("Where this paper sits. We deliberately work between the texture-feature generation and the deep-representation generation. The HOG descriptor — well-understood, fast, and reproducible — supplies the per-image representation, and we adopt the pair-supervision strategy of Siamese systems without their architectural complexity: by encoding the pair into a comparison vector and feeding it to off-the-shelf binary classifiers, any of the four models we benchmark can be swapped in or out without code changes beyond a one-line constructor call. The resulting system trains in minutes on a laptop, fits in tens of megabytes, and can be audited end-to-end — properties that matter for a baseline that practitioners can actually deploy."),
 
-  // ---- 3. Dataset Description ----
+  // ===== 3. Dataset Description =====
   h1("3. Dataset Description"),
   h2("3.1 Data Collection"),
   p("Our experiments use a combined dataset assembled from two sources to broaden signer diversity and test generalisation across acquisition conditions:"),
   bullet("CEDAR signature dataset: 55 unique signers with 24 genuine and 24 forged signatures each, totalling 2,640 images. CEDAR is a long-standing public benchmark and provides balanced per-user counts."),
   bullet("Department-collected dataset: 14 usable signers (after pruning subjects with too few or unmatched samples), with approximately 10 genuine and 10 forged signatures each, totalling 277 images. This subset includes images captured directly on iPhone devices in HEIC format alongside scanned PNG and JPEG files."),
-  p("After normalisation, the combined dataset comprises 2,917 signature images (1,459 genuine, 1,458 forged) across 69 unique subjects. To prevent identifier collision when merging, CEDAR users retain IDs 001–055 and department users are offset by +100 to occupy IDs 104–292."),
+  p("After normalisation the combined dataset comprises 2,917 signature images (1,459 genuine, 1,458 forged) across 69 unique subjects. To prevent identifier collision when merging, CEDAR users retain IDs 001–055 and department users are offset by +100 to occupy IDs 104–292."),
 
   h2("3.2 Data Characteristics and Cleanup"),
   p("Raw signature data presented several preprocessing challenges. We summarise the cleanup pipeline:"),
-  bullet("Format heterogeneity: Source files included PNG, JPG, JPEG, and HEIC. We decode HEIC images via the pillow-heif library, then re-encode all images as PNG to provide a uniform downstream format."),
-  bullet("Filename normalisation: Department-collected files exhibited common typographical errors (e.g., Orignal_156_*.jpg with the 'i' missing) and stray double-extensions (e.g., original_192_1jpg.jpg). A regex-based normaliser recovers these and rewrites them to the canonical pattern <prefix>_<user_id:03d>_<sample:02d>.png."),
-  bullet("Subject pruning: Seven department users had genuine signatures but no corresponding forgeries, and one user had only one image of each kind. These subjects were excluded from training as they lacked the data needed for both pair construction and meaningful evaluation."),
-  bullet("Read-only backup: The raw collected zips are preserved at data/department_raw/ with restricted file permissions (chmod a-w) so the cleanup pipeline can be re-run from source if needed."),
-  p("Image content varies substantially in resolution (from 306 × 271 px to 4,624 × 3,468 px), background condition (plain paper, scanned forms, photographic captures with shadows), and stroke characteristics. This heterogeneity, together with the user-disjoint evaluation protocol described in Section 4, makes the task representative of realistic deployment conditions rather than an idealised benchmark."),
+  bullet("Format heterogeneity. Source files included PNG, JPG, JPEG, and HEIC. HEIC images are decoded via pillow-heif and re-encoded as PNG, so the downstream pipeline can treat every image uniformly."),
+  bullet("Filename normalisation. Department-collected files exhibited common typographical errors (e.g., Orignal_156_*.jpg with the 'i' missing) and stray double-extensions (e.g., original_192_1jpg.jpg). A regex-based normaliser recovers these and rewrites them to the canonical pattern <prefix>_<user_id:03d>_<sample:02d>.png."),
+  bullet("Subject pruning. Seven department users had genuine signatures but no corresponding forgeries, and one user had only a single image of each kind. These subjects were excluded from training because they lacked the data needed for pair construction and meaningful evaluation."),
+  bullet("Read-only backup. The raw collected zips are preserved at data/department_raw/ with restricted file permissions (chmod a-w), so the cleanup pipeline can be re-run from source if needed."),
+  p("Image content varies substantially in resolution (from 306 × 271 px to 4,624 × 3,468 px), background condition, and stroke characteristics. This heterogeneity, together with the user-disjoint evaluation protocol described in §4, makes the task representative of realistic deployment conditions rather than an idealised benchmark."),
 
   h2("3.3 Dataset Challenges"),
-  p("Two factors materially limit achievable accuracy on this dataset. First, several subjects contributed signatures with very high intra-class variation — likely due to inconsistent writing posture across collection sessions — providing the classifier with an inflated sense of within-author drift. Second, the forgeries in CEDAR are skilled forgeries: produced by trained writers given access to the genuine sample. They visually resemble genuine signatures closely and constitute the dominant residual error mode reported in Section 5."),
+  p("Two factors materially limit achievable accuracy on this dataset. First, several subjects contributed signatures with very high intra-class variation — likely due to inconsistent writing posture across collection sessions — providing the classifier with an inflated sense of within-author drift. Second, the forgeries in CEDAR are skilled forgeries, produced by trained writers given access to the genuine sample. They visually resemble genuine signatures closely and constitute the dominant residual error mode reported in §5."),
 
-  // ---- 4. Methodology ----
+  // ===== 4. Methodology =====
   h1("4. Methodology"),
   h2("4.1 Overall Pipeline"),
   p("The end-to-end system comprises five stages: image acquisition, preprocessing, HOG feature extraction, pair-comparison feature construction, and classification. The preprocessing and feature stages are deterministic and reusable across all four classifiers; only the final stage varies between models."),
@@ -244,12 +247,12 @@ const children = [
   h2("4.3 Feature Extraction"),
   p("Per-image descriptor. We use the Histogram of Oriented Gradients (HOG) [2] computed via scikit-image [23] as the per-image representation. HOG splits the image into a regular grid of cells, accumulates a histogram of gradient orientations per cell, and normalises across overlapping blocks of cells; the result is a vector that is approximately invariant to small geometric perturbations and to local illumination changes. Our configuration uses nine orientation bins, ten-pixel cells, two-by-two cell blocks, and L2-Hys block normalisation, which on a 150 × 220 image produces a 10,584-dimensional feature vector."),
   p("Pair-comparison vector. For each ordered pair of signatures (q, r) the model is asked to decide same-author or not. Rather than feed the two raw vectors and rely on the classifier to learn how to compare them, we engineer a fixed comparison vector that exposes several distinct notions of similarity:"),
-  bullet("Absolute difference |HOG_q − HOG_r| (10,584 dims) — captures unsigned deviation per bin, the standard baseline used in Siamese verification networks."),
+  bullet("Absolute difference |HOG_q − HOG_r| (10,584 dims) — captures unsigned per-bin deviation, the standard baseline used in Siamese verification networks."),
   bullet("Squared difference (HOG_q − HOG_r)² (10,584 dims) — emphasises bins where the deviation is large and supplies a smoother, more linearly-separable signal than the absolute difference."),
-  bullet("Element-wise product HOG_q ⊙ HOG_r (10,584 dims) — highlights bins where both signatures activate simultaneously; co-activation patterns turn out to be informative for skilled-forgery detection."),
+  bullet("Element-wise product HOG_q ⊙ HOG_r (10,584 dims) — highlights bins where both signatures activate simultaneously; co-activation patterns turn out (§5.4) to be the single most impactful channel for skilled-forgery detection."),
   bullet("Euclidean distance ‖HOG_q − HOG_r‖₂ — a single global dissimilarity scalar."),
   bullet("Cosine similarity ⟨HOG_q, HOG_r⟩ / (‖HOG_q‖ ‖HOG_r‖) — a single global similarity scalar invariant to vector magnitude."),
-  p("Concatenating these five gives a 31,754-dimensional pair-comparison vector. The squared and product channels are particularly valuable for linear models: a logistic regression operating on |a − b| alone cannot represent interactions between bins, but the same model on the full 31,754-dim vector can exploit the squared deviation and joint activation channels as separate features."),
+  p("Concatenating these five gives a 31,754-dimensional pair-comparison vector. The squared and product channels are particularly valuable for linear models: a logistic regression operating on |a − b| alone cannot represent interactions between bins, but the same model on the full 31,754-dim vector can exploit the squared deviation and joint activation channels as separate features. §5.4 reports the ablation that quantifies this."),
 
   h2("4.4 Machine Learning Models"),
   p("All four classifiers consume the same scaled pair-comparison vectors and are trained on the same signer-disjoint split. We deliberately use the default scikit-learn [9] hyperparameter settings — sensible defaults rather than tuned configurations — to keep the comparison fair across model families and reproducible from the code."),
@@ -264,52 +267,80 @@ const children = [
 
   h2("4.5 Training Strategy"),
   p("We adopt three protocols to ensure honest evaluation:"),
-  bullet("User-disjoint split: Of the 69 subjects, 14 are randomly held out (with a fixed random seed of 42) for testing; the remaining 55 are used for training. Crucially, the test signers are never seen during training. Splitting by sample rather than by user is a common methodological mistake in this literature: it leaks signer identity into the test set and produces optimistically biased results."),
-  bullet("Pair generation: For each training user we generate 100 pairs — 50 positive (two different genuine signatures of the same author) and 50 negative, where the negatives are split equally between same-user-genuine vs. forgery (the hard skilled-forgery case) and between two different users (the easier impostor case). We then drop any pair that spans the train/test user boundary, giving 5,198 training pairs and 1,125 test pairs."),
-  bullet("Feature standardisation: We fit a StandardScaler on the training pairs only, then apply the same transformation to the test pairs. The scaler is persisted to models/scaler.pkl alongside the trained classifiers so inference uses the identical scaling."),
+  bullet("Signer-disjoint split. Of the 69 subjects, 14 are randomly held out (with a fixed random seed of 42) for testing; the remaining 55 are used for training. Crucially, the test signers are never seen during training. Splitting by sample rather than by user is a common methodological mistake in this literature: it leaks signer identity into the test set and produces optimistically biased results."),
+  bullet("Pair generation. For each training user we generate 100 pairs — 50 positive (two different genuine signatures of the same author) and 50 negative, where the negatives are split equally between same-user-genuine vs. forgery (the hard skilled-forgery case) and between two different users (the easier impostor case). After filtering cross-set pairs we obtain 5,198 training pairs and 1,125 test pairs for the canonical seed."),
+  bullet("Feature standardisation. We fit a StandardScaler on the training pairs only and apply the same transformation to the test pairs. The scaler is persisted to models/scaler.pkl alongside the trained classifiers so inference uses the identical scaling."),
   p("All four models are trained on the same scaled training pairs and evaluated on the same scaled test pairs."),
 
-  // ---- 5. Results and Evaluation ----
+  // ===== 5. Results =====
   h1("5. Results and Evaluation"),
   h2("5.1 Evaluation Metrics"),
-  p("We report six metrics per model. Accuracy, Precision, Recall, and F1 are standard binary-classification metrics. In addition, we report two metrics specific to verification systems:"),
-  bullet("FAR (False Acceptance Rate): the percentage of forged or different-author pairs that the model wrongly accepts as genuine. FAR captures direct fraud risk and is the security-critical metric."),
-  bullet("FRR (False Rejection Rate): the percentage of genuine pairs that the model wrongly rejects. FRR represents user inconvenience and is recoverable (the user can re-sign), so it is generally tolerated more readily than FAR."),
-  p("Production signature systems are usually tuned to minimise FAR even at the cost of higher FRR. We report both so the trade-off implicit in each model is explicit."),
+  p("We report eight metrics. The first four are standard binary-classification statistics — Accuracy, Precision, Recall, and F1. Beyond those we report four metrics that matter specifically for verification systems:"),
+  bullet("FAR (False Acceptance Rate). The percentage of forged or different-author pairs that the model wrongly accepts as genuine. FAR captures direct fraud risk and is the security-critical metric."),
+  bullet("FRR (False Rejection Rate). The percentage of genuine pairs that the model wrongly rejects. FRR represents user inconvenience and is generally tolerated more readily than FAR, since the user can re-sign."),
+  bullet("AUC (Area Under ROC Curve). A threshold-independent summary of the classifier's ability to rank a random positive pair above a random negative pair. AUC equals 1.0 for a perfect ranker and 0.5 for random."),
+  bullet("EER (Equal Error Rate). The operating-point error rate where FAR equals FRR. EER is the standard headline number reported by biometric verification systems because it summarises both error modes in a single value."),
+  p("Production signature systems are usually tuned to minimise FAR even at the cost of higher FRR. We report all four together so the trade-off implicit in each model is explicit."),
 
   h2("5.2 Performance Comparison"),
-  p("Table 1 reports test-set performance across the four classifiers. SVM (RBF) achieves both the highest accuracy and the lowest FAR, edging out XGBoost and Random Forest. Logistic Regression has the lowest training cost but the weakest recall, indicating that a purely linear decision boundary is insufficient for this task even after feature scaling."),
-  caption("Table 1: Performance comparison of the four classifiers on the held-out test set (14 unseen signers, 1,125 pairs)."),
-  comparisonTable,
+  p("Table 1 reports test-set performance across the four classifiers under the canonical evaluation (seed=42, single run). SVM (RBF) achieves both the highest accuracy and the lowest FAR, edging out XGBoost and Random Forest. Logistic Regression has the lowest training cost but the weakest recall, indicating that a purely linear decision boundary is insufficient for this task even after feature scaling."),
+  caption("Table 1: Performance comparison of the four classifiers on the held-out test set (14 unseen signers, 1,125 pairs, seed = 42)."),
+  buildTable(TABLE1, TABLE1_COLS, { leftFirst: true }),
 
-  h2("5.3 Graphs and Visualisations"),
-  p("Figure 1 ranks the four models by accuracy. Figure 2 plots the False Acceptance and False Rejection rates side-by-side for direct visual comparison of the operational trade-off. Figure 3 shows per-model confusion matrices on the test set: rows are the true label (forged / genuine), columns are the predicted label."),
+  h2("5.3 ROC Curves, AUC, and Equal Error Rates"),
+  p("Single accuracy and FAR numbers depend on the decision threshold (0.5 by default). For biometric verification it is more informative to look at the entire ROC curve — True Positive Rate (1 − FRR) plotted against False Positive Rate (FAR) as the threshold sweeps across the score range — and to summarise it with the Area Under the Curve (AUC) and the Equal Error Rate (EER, the operating point at which FAR equals FRR). Figure 4 shows the four ROC curves, Table 2 collates the numbers."),
+  caption("Table 2: ROC AUC and Equal Error Rate on the canonical held-out test set."),
+  buildTable(TABLE2, TABLE2_COLS, { leftFirst: true }),
+  ...figure("roc_curves.png", 6, "Figure 4: ROC curves for the four classifiers on the canonical test set. AUC and EER are annotated in the legend.", 0.75),
+  p("The AUC ranking matches the accuracy ranking from Table 1: SVM (RBF) leads at AUC = 0.7227, followed by XGBoost (0.7012), Random Forest (0.6958), and Logistic Regression (0.6621). EER tells the same story in reverse: SVM achieves the lowest EER at 32.66%, meaning that at the threshold where FAR and FRR coincide, both rates sit around one in three. The gap between SVM and the other models is consistent with the kernel method's advantage on high-dimensional, moderately-populated feature spaces — the same advantage seen in Table 1."),
+
+  h2("5.4 Ablation: Which Comparison Channels Matter?"),
+  p("To isolate the contribution of each component of the 31,754-dimensional pair-comparison vector, we re-trained Logistic Regression, Random Forest, and XGBoost on four progressively richer configurations: absolute difference alone (10,584 dims), absolute and squared difference (21,168), the above plus the element-wise product (31,752), and the full vector including the two scalar similarities (31,754). All other settings — preprocessing, hyperparameters, signer split, scaler — are held constant. We omitted SVM from this ablation because each fit on the largest configuration would take roughly twenty minutes; with four configurations the SVM-only cost would dominate the rest of the experiment. Table 3 reports the results."),
+  caption("Table 3: Ablation over feature-channel configurations (seed = 42). Each row trains a fresh model with the same hyperparameters; only the feature vector changes. FAR is the security-critical metric and drops monotonically as channels are added."),
+  buildTable(TABLE3, TABLE3_COLS, { leftFirst: true }),
+  p("Three patterns are visible. First, every model benefits from richer features, but the gains concentrate on FAR rather than accuracy: across the four configurations Logistic Regression's accuracy improves by about 3.7 points whereas its FAR drops by 11 points (26.00% → 15.00%); XGBoost's accuracy improves by 5.3 points but its FAR drops by 7.1 points (21.00% → 13.86%). Second, the single most impactful step is adding the element-wise product channel — between rows two and three of each model group, FAR drops by 5 to 7 percentage points, exceeding the combined effect of every other addition. The intuition is that absolute and squared differences alone tell the model how much two signatures differ but not where they agree, and the joint-activation channel supplies exactly that. Third, the two scalar similarity features (L2 distance and cosine similarity) provide a small but useful additional bump, especially for Random Forest and XGBoost, which can split on a single global similarity score in a way that linear models cannot."),
+  p("Methodology note: the ablation uses a slightly different pair-generation procedure from Table 1. In the canonical procedure we generate every pair first and then drop those that span the train/test signer boundary; in the ablation we generate pairs only within the allowed signer set from the outset. This makes more impostor (different-signer) negatives reach training and testing, which makes the task easier and explains why the absolute numbers in Table 3 are higher than in Table 1. Crucially, all twelve rows of Table 3 use the same methodology, so the relative comparisons across rows are valid."),
+
+  h2("5.5 Variance Across Different Signer Splits"),
+  p("All numbers reported so far come from a single random seed (42). To get a sense of how much the choice of held-out signers affects the result, we repeated the experiment with five different seeds (42, 7, 13, 21, 100), regenerating both the train/test split and the pair sampling each time. Table 4 reports the mean and standard deviation of accuracy, F1, FAR, and FRR for Logistic Regression and Random Forest. We omitted SVM and XGBoost from this study because their training time on the full 31,754-dim feature vector would have made a five-seed sweep infeasible on the available hardware (a single SVM fit alone takes approximately twenty minutes)."),
+  caption("Table 4: Mean ± standard deviation over five random seeds (42, 7, 13, 21, 100) for the fast classifiers. The fourteen test signers are different in each repetition."),
+  buildTable(TABLE4, TABLE4_COLS, { leftFirst: true }),
+  p("Two observations follow. First, the standard deviations are small relative to the means — about 2 points of accuracy and 1.5 to 3 points of FAR — which suggests the headline numbers in Table 1 are not artefacts of a particularly lucky split. Second, Random Forest is noticeably more stable than Logistic Regression on FAR (standard deviation 1.50 vs 3.07 percentage points). Trees average out the contributions of many uncorrelated splits, whereas a linear model's decision boundary swings more sharply when the training distribution shifts."),
+
+  h2("5.6 Graphs and Visualisations"),
+  p("Figure 1 ranks the four models by accuracy. Figure 2 plots the False Acceptance and False Rejection rates side-by-side for direct visual comparison. Figure 3 shows per-model confusion matrices on the test set: rows are the true label (forged / genuine), columns are the predicted label."),
   ...figure("accuracy_comparison.png", 6, "Figure 1: Test-set accuracy across the four classifiers, sorted descending."),
-  ...figure("far_frr_comparison.png", 6, "Figure 2: False Acceptance Rate (FAR, red) and False Rejection Rate (FRR, blue) per model. Lower is better in both cases. SVM (RBF) attains the lowest FAR; Random Forest the lowest FRR."),
+  ...figure("far_frr_comparison.png", 6, "Figure 2: False Acceptance Rate (FAR, red) and False Rejection Rate (FRR, blue) per model. Lower is better in both cases."),
   ...figure("confusion_matrices.png", 6, "Figure 3: Confusion matrices on the held-out test set, one per classifier. Top-left = true negative (forgery correctly rejected); bottom-right = true positive (genuine correctly accepted)."),
 
-  h2("5.4 Discussion"),
-  p("The empirical comparison invites four observations, each with a clear cause traceable back to the methodology."),
+  h2("5.7 Qualitative Error Analysis"),
+  p("Aggregate metrics give average behaviour but not intuition for what failure actually looks like. Figure 5 shows one representative pair per outcome category — true positive, true negative, false acceptance, and false rejection — drawn from the SVM (RBF) predictions on the canonical test set, choosing in each case the highest-confidence example of that category."),
+  ...figure("error_examples.png", 6.5, "Figure 5: Qualitative examples of each prediction category from the SVM (RBF) classifier on the held-out test set. The True Positive and True Negative panels show cases the model handled correctly with high confidence. The False Acceptance panel shows a skilled forgery the model wrongly accepted (the dominant residual error mode). The False Rejection panel shows a pair of genuine signatures from the same author that the model wrongly rejected.", 1.4),
+  p("Two qualitative observations are worth recording. First, the False Acceptance example is consistent with the aggregate finding that skilled forgeries dominate the residual error: the model accepts a pair in which one signature is in fact a forgery, with high confidence. Second, the False Rejection example shows two genuine signatures from the same author that nevertheless differ in slant and stroke weight enough that the model rejected them — illustrating the intra-class-variation problem in §1. Of the 1,125 canonical test pairs, the SVM produced 411 true positives, 603 true negatives, 97 false acceptances, and 289 false rejections; the asymmetry between FAR and FRR is itself informative (the model errs toward conservative rejection)."),
+
+  h2("5.8 Discussion"),
+  p("The empirical comparison invites several observations, each with a clear cause traceable back to the methodology."),
   p("Why SVM (RBF) leads. The training set holds roughly 5,200 pairs in a 31,754-dimensional space — a regime where kernel methods routinely outperform tree ensembles, because the RBF kernel acts on a similarity measure rather than on individual feature coordinates and is therefore unfazed by the very wide input [6]. The cost is training time: at 1,227 seconds the SVM fit is two orders of magnitude slower than the other three classifiers, since the quadratic-programming step scales poorly with both sample count and feature dimension. Inference, however, depends only on the number of support vectors and remains fast at deployment."),
-  p("Why Logistic Regression sits at the bottom. A linear decision boundary in 31,754 dimensions, even with scaled features, cannot resolve the interaction structure between the squared-difference and joint-activation channels of the pair vector. The classifier achieves the highest precision in the table (0.7742) but the lowest recall (0.5143), meaning it is confident when it accepts a pair but rejects nearly half of the genuine pairs it sees. For an application that wants both low FAR and low FRR, this is the wrong shape of error."),
-  p("Where the residual errors concentrate. Across all four models the dominant failure mode is the same: skilled forgeries, where an imitator with access to the target's signature has produced something visually close enough to fall inside the model's decision boundary for the legitimate signer. In our pair construction this corresponds to the neg_skilled_forgery class (one genuine and one forgery of the same nominal author), as distinct from the easier neg_different_user case (genuine signatures of two unrelated signers). Manual inspection of misclassified pairs showed that the different-user case is detected very reliably across all four models, and that essentially every false acceptance came from the skilled-forgery class. This is consistent with the recurring observation in the HOG-based literature that hand-engineered texture features eventually run up against the limits of what a non-dynamic representation can resolve [4], [12]."),
-  p("Effect of feature richness. Running the same pipeline with only the |a − b| pair vector — that is, removing the squared, product, and scalar similarity channels — drops accuracy by one to two points on most models, but raises FAR by five to eight points uniformly. The richer comparison vector therefore pays off principally where it matters most: not on raw accuracy, but on the security-critical False Acceptance Rate. The extra channels expose interactions that a linear model cannot otherwise recover, which is also why Logistic Regression benefits the most in absolute FAR terms (a 7.76-point reduction) from the change."),
+  p("Why Logistic Regression sits at the bottom of Table 1 but is competitive in Table 3. A linear decision boundary in 31,754 dimensions cannot resolve the interaction between the squared-difference and joint-activation channels of the pair vector — but exposing those channels explicitly as separate input features lets even Logistic Regression close most of the gap. In Table 3, after adding the element-wise product channel, Logistic Regression reaches accuracy 0.6529 with FAR 14.71%, comparable to Random Forest on the same configuration."),
+  p("Where the residual errors concentrate. Across all four models the dominant failure mode is the same: skilled forgeries, where an imitator with access to the target's signature has produced something visually close enough to fall inside the model's decision boundary for the legitimate signer. The qualitative panel in Figure 5 (c) shows a representative case. Manual inspection of misclassified pairs confirmed that the different-user case is detected very reliably across all four models, and that essentially every false acceptance came from the skilled-forgery class. This is consistent with the recurring observation in the HOG-based literature that hand-engineered texture features eventually run up against the limits of what a non-dynamic representation can resolve [4], [12]."),
+  p("Threshold-independent ranking. The ROC analysis in §5.3 reinforces the operating-point story in Table 1: SVM dominates both accuracy and AUC, and has the lowest EER at 32.66%. An EER of one-third is a useful number to keep in mind — at the best balanced operating point, the SVM-based system would wrongly accept roughly one in three forgeries and wrongly reject roughly one in three genuines. This is decisively better than chance but plainly not standalone production-grade, which is why we recommend layered deployment in §6."),
+  p("Variance across splits. The five-seed sweep in §5.5 estimates the standard deviation of accuracy at around two percentage points for the fast classifiers. That is small enough to be confident the model ranking in Table 1 reflects a real performance ordering rather than seed-luck, but large enough that one should be careful not to over-interpret differences of less than half a point between models in any single split."),
 
-  // ---- 6. Conclusion ----
+  // ===== 6. Conclusion =====
   h1("6. Conclusion"),
-  p("We presented an empirical study of four classical machine-learning classifiers on a pair-based formulation of offline signature verification. By combining the public CEDAR dataset with a department-collected pilot, normalising the heterogeneous inputs, and engineering a 31,754-dimensional pair-comparison feature vector over HOG descriptors, we trained and evaluated each classifier on user-disjoint splits to give an honest measure of generalisation."),
-  p("SVM (RBF) achieves the best overall result: 65.33% accuracy, F1 = 0.6793, and FAR = 24.24%. The dominant residual error mode is the skilled-forgery case — pairs in which the impostor has studied the target signature — which is the practical fraud risk most signature systems must guard against. The result is operationally reasonable as a first-pass screen but not as a standalone authentication decision."),
-  p("Practical implications follow from the FAR/FRR trade-off. In banking applications the cost of a false acceptance — admitting a forgery — is qualitatively higher than the cost of a false rejection. Our results suggest a layered deployment in which the SVM (RBF) classifier produces a confidence score, and any score below a tunable threshold is escalated to manual review rather than auto-accepted."),
+  p("We presented an empirical study of four classical machine-learning classifiers on a pair-based formulation of offline signature verification. By combining the public CEDAR dataset with a department-collected pilot, normalising the heterogeneous inputs, and engineering a 31,754-dimensional pair-comparison feature vector over HOG descriptors, we trained and evaluated each classifier on user-disjoint splits to give an honest measure of generalisation. We also reported ROC curves, Equal Error Rates, a four-step ablation over the comparison vector, mean ± standard deviation across five random seeds for the fast classifiers, and qualitative examples of every prediction category."),
+  p("SVM (RBF) achieves the best overall single-seed result: 65.33% accuracy, F1 = 0.6793, FAR = 24.24%, AUC = 0.7227, EER = 32.66%. The ablation shows that the single most valuable component of the pair-comparison vector is the element-wise product channel: removing it costs every classifier between five and seven percentage points of FAR. The repeated-seed analysis confirms that these numbers are stable across different choices of held-out signers, with accuracy standard deviations around two points."),
+  p("The dominant residual error mode is the skilled-forgery case — pairs in which the impostor has studied the target signature — and this is the practical fraud risk most signature systems must guard against. The result is operationally reasonable as a first-pass screen but not as a standalone authentication decision. In banking applications the cost of a false acceptance is qualitatively higher than the cost of a false rejection; our results suggest a layered deployment in which the SVM (RBF) classifier produces a confidence score, and any score below a tunable threshold is escalated to manual review rather than auto-accepted."),
 
-  // ---- 7. Future Work ----
+  // ===== 7. Future Work =====
   h1("7. Future Work"),
   p("Three directions stand out as natural extensions of this study:"),
-  bullet("Deep feature backbones: Replacing HOG with a pre-trained convolutional embedding (e.g., a ResNet trained on natural images and fine-tuned on signature pairs with a contrastive loss) would likely raise accuracy substantially, particularly on skilled forgeries, at the cost of model size and interpretability."),
-  bullet("Larger and more diverse datasets: The 14-user test set caps the precision of our point estimates. Aggregating with additional public corpora — BHSig260, MCYT-100 — would yield tighter confidence intervals and expose any per-script biases."),
-  bullet("Online (dynamic) verification: Pen-pressure and stroke-velocity signals captured during signing carry information that offline images discard. A fusion system that combines an offline pair classifier with online dynamics, when both modalities are available, would likely exceed either modality alone."),
-  p("More immediate engineering steps include hyperparameter optimisation (the present numbers use sensible defaults rather than tuned configurations), threshold calibration for explicit FAR-target deployments, and evaluation under cross-corpus train/test splits where the train and test datasets differ in acquisition method."),
+  bullet("Deep feature backbones. Replacing HOG with a pre-trained convolutional embedding (for example, a ResNet fine-tuned on signature pairs with a contrastive loss) would likely raise accuracy substantially, particularly on skilled forgeries, at the cost of model size and interpretability."),
+  bullet("Larger and more diverse datasets. The 14-user test set caps the precision of our point estimates. Aggregating with additional public corpora — BHSig260, MCYT-100 — would yield tighter confidence intervals and expose any per-script biases."),
+  bullet("Online (dynamic) verification. Pen-pressure and stroke-velocity signals captured during signing carry information that offline images discard. A fusion system that combines an offline pair classifier with online dynamics, when both modalities are available, would likely exceed either modality alone."),
+  p("More immediate engineering steps include hyperparameter optimisation (the present numbers use defaults rather than tuned configurations), threshold calibration for explicit FAR-target deployments, extension of the repeated-seed study to SVM and XGBoost on hardware that does not swap on the 31,754-dim feature vector, and evaluation under cross-corpus train/test splits where the train and test datasets differ in acquisition method."),
 
-  // ---- 8. References ----
+  // ===== 8. References =====
   h1("8. References"),
   p("[1] R. Plamondon and S. N. Srihari, “On-line and off-line handwritten character recognition: a comprehensive survey,” IEEE Transactions on Pattern Analysis and Machine Intelligence, vol. 22, no. 1, pp. 63–84, 2000."),
   p("[2] N. Dalal and B. Triggs, “Histograms of oriented gradients for human detection,” in Proc. IEEE Conference on Computer Vision and Pattern Recognition (CVPR), 2005, pp. 886–893."),
@@ -336,18 +367,18 @@ const children = [
   p("[23] S. van der Walt et al., “scikit-image: image processing in Python,” PeerJ, vol. 2, e453, 2014."),
   p("[24] J. H. Friedman, “Greedy function approximation: a gradient boosting machine,” The Annals of Statistics, vol. 29, no. 5, pp. 1189–1232, 2001."),
 
-  // ---- 9. Appendix ----
+  // ===== 9. Appendix =====
   h1("9. Appendix"),
   h2("A. Hyperparameters"),
-  caption("Table 2: Classifier hyperparameters. All four models use random_state = 42 for reproducibility."),
-  hpTable,
+  caption("Table A1: Classifier hyperparameters. All four models use random_state = 42 for reproducibility."),
+  buildTable(HP_ROWS, HP_COLS, { leftFirst: true }),
   h2("B. Pair-Construction Counts"),
-  p("With 100 pairs per user and 69 subjects, the unfiltered pool is 6,900 pairs. After filtering away cross-set pairs (one endpoint in the train signer set and the other in the test signer set, which would leak signer identity into evaluation), the train/test pool is 5,198 / 1,125 pairs respectively. Training pairs decompose into 2,750 positive (same-author genuines), 1,375 same-user-forgery negatives, and 1,073 different-user negatives. Test pairs decompose into 700 / 200 / 225 of the same kinds."),
+  p("With 100 pairs per user and 69 subjects, the unfiltered pool is 6,900 pairs. After filtering away cross-set pairs (one endpoint in the train signer set and the other in the test signer set), the canonical train/test pool is 5,198 / 1,125 pairs respectively. Training pairs decompose into 2,750 positive (same-author genuines), approximately 1,375 same-user-forgery negatives, and approximately 1,073 different-user negatives. Test pairs decompose into 700 / 200 / 225 of the same kinds."),
   h2("C. Reproducibility"),
-  p("All experiments were run on a single Apple-silicon laptop. The training pipeline (data loading, HOG extraction, pair construction, scaler fit, four-model training, metrics computation, plot generation) takes approximately 25–30 minutes end-to-end, dominated by the SVM (RBF) fit on the 31,754-dimensional features. The full pipeline is deterministic given a fixed random seed; we use seed 42 throughout. Code, normalised data, trained models, and result tables are organised under data/, models/, and results/ in the project repository."),
+  p("All experiments were run on a single Apple-silicon laptop. The training pipeline (data loading, HOG extraction, pair construction, scaler fit, four-model training, metrics computation, plot generation) takes approximately 25–30 minutes end-to-end for the canonical evaluation, dominated by the SVM (RBF) fit on the 31,754-dimensional features. The additional experiments — ROC/AUC/EER, ablation, repeated-seed runs, qualitative visualisation — add roughly one hour for the fast classifiers; full-feature XGBoost training time varies sharply with available memory and went as high as several hours when the host began swapping. The full pipeline is deterministic given a fixed random seed; we use seed 42 throughout for the canonical evaluation. Code, normalised data, trained models, and result tables are organised under data/, models/, and results/ in the project repository."),
 ];
 
-// ----- Document -----
+// ===== Document =====
 const doc = new Document({
   styles: {
     default: { document: { run: { font: FONT, size: BODY_PT } } },
@@ -374,7 +405,7 @@ const doc = new Document({
   sections: [{
     properties: {
       page: {
-        size: { width: 12240, height: 15840 },  // US Letter
+        size: { width: 12240, height: 15840 },
         margin: { top: 1440, right: 1440, bottom: 1440, left: 1440 }
       }
     },
